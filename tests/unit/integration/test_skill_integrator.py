@@ -115,6 +115,13 @@ class TestToHyphenCase:
         assert len(result) == 64
         assert result == "a" * 64
 
+    def test_truncation_never_leaves_a_trailing_hyphen(self):
+        """A hyphen at position 64 is cut with the rest, so the name stays valid."""
+        for raw in ("a" * 63 + "-b", "My_" + "x" * 60 + "_Tools"):
+            result = to_hyphen_case(raw)
+            assert result == result.rstrip("-")
+            assert validate_skill_name(result) == (True, "")
+
     def test_empty_string(self):
         """Test empty string handling."""
         assert to_hyphen_case("") == ""
@@ -1021,6 +1028,23 @@ class TestCopySkillToTarget:
             dependency_ref=dependency_ref,
             package_type=package_type,
         )
+
+    def test_long_folder_name_deploys_under_a_valid_skill_name(self):
+        """A 65-character folder whose 64th character is a hyphen deploys as ``a`` * 63."""
+        raw_name = "a" * 63 + "-b"
+        skill_source = self.apm_modules / "owner" / raw_name
+        skill_source.mkdir(parents=True)
+        (skill_source / "SKILL.md").write_text(
+            f"---\nname: {raw_name}\ndescription: Long name\n---\n\n# Long\n"
+        )
+        package_info = self._create_package_info(
+            name=raw_name, install_path=skill_source, source=f"owner/{raw_name}"
+        )
+
+        paths = copy_skill_to_target(package_info, skill_source, self.project_root)
+
+        assert paths
+        assert {path.name for path in paths} == {"a" * 63}
 
     # ========== Test T6: Direct copy preserves SKILL.md content exactly ==========
 

@@ -118,8 +118,9 @@ def to_hyphen_case(name: str) -> str:
     # Remove leading/trailing hyphens
     result = result.strip("-")
 
-    # Truncate to 64 chars (Claude Skills spec limit)
-    return result[:64]
+    # Truncate to 64 chars (Agent Skills spec limit). Truncation can expose a
+    # hyphen at the cut, which the spec forbids at the end of a name.
+    return result[:64].rstrip("-")
 
 
 def validate_skill_name(name: str) -> tuple[bool, str]:

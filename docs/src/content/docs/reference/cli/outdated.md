@@ -40,6 +40,7 @@ Local dependencies and Artifactory-hosted deps are skipped.
 | `-g, --global` | Check user-scope dependencies under `$APM_HOME` (default `~/.apm`) instead of the current project. |
 | `-v, --verbose` | List up to 10 newer Git tags or matching registry versions within the constraint; lockfile-only registry rows list newer versions. |
 | `-j, --parallel-checks N` | Max concurrent remote checks. Default `4`. `0` forces sequential. |
+| `-f, --format text\|json` | Output format (default `text`). `json` prints one document on stdout. |
 
 ## Examples
 
@@ -52,8 +53,8 @@ apm outdated
 ### Registry reporting
 
 `Wanted` appears only when registry comparison rows exist. Mixed Git rows show
-`-` in that column; Git-only columns remain unchanged. There is no `--json`
-output or package filter.
+`-` in that column; Git-only columns remain unchanged. There is no package
+filter.
 
 Example rows with registry `corp` configured as the default:
 
@@ -111,6 +112,21 @@ Use 8 parallel checks for large dependency sets:
 
 ```bash
 apm outdated -j 8
+```
+
+### JSON output
+
+`apm outdated -f json` prints one document on stdout with the same envelope as
+`apm list -f json` (`schema_version` `1`, `command`, `apm_version`, and `ok`,
+which is `false` when a marketplace origin conflict makes the command exit 1)
+and a `dependencies` list, one entry per checked dependency, including
+up-to-date ones. Each entry has `package`, `current`, `wanted`, `latest`,
+`status`, `source`, `outside_constraint`, and `error`; a cell shown as `-` or
+`(none)` in the table is `null`. No progress or summary lines are printed,
+errors go to stderr, and exit codes match text mode. With nothing to check, `dependencies` is empty.
+
+```bash
+apm outdated -f json > outdated.json
 ```
 
 ### Status values

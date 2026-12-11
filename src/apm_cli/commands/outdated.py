@@ -5,6 +5,7 @@ For tag-pinned deps, also shows the latest available semver tag.
 For marketplace-sourced deps, checks available versions in the marketplace.
 """
 
+import json
 import logging
 import re
 import sys
@@ -36,6 +37,13 @@ logger = logging.getLogger(__name__)
 
 # Fallback heuristic for _resolve_tag_pattern when inference misses plain tags.
 TAG_RE = re.compile(r"^v?\d+\.\d+\.\d+")
+
+# Version of the ``--format json`` document; bump on breaking shape changes.
+JSON_SCHEMA_VERSION = 1
+# Placeholder cell values that mean "no value" and become null in JSON.
+_ABSENT = {"", "-", "(none)"}
+# Row statuses that make the command exit 1.
+_CONFLICT_STATUSES = {"origin-conflict", "access-denied"}
 
 
 def _unknown_row(dep) -> OutdatedRow:
@@ -461,6 +469,55 @@ def _check_selected_dep(dep, downloader, verbose, registry_ctx=None, *, declared
             )
 
 
+def _row_json(row: OutdatedRow) -> dict:
+    """One dependency entry of the ``--format json`` document."""
+
+    def value(text):
+        return None if text is None or text in _ABSENT else text
+
+    return {
+        "package": row.package,
+        "current": value(row.current),
+        "wanted": value(row.wanted),
+        "latest": value(row.latest),
+        "status": row.status,
+        "source": value(row.source),
+        "outside_constraint": row.outside_constraint,
+        "error": row.error,
+    }
+
+
+def _emit_json(rows) -> None:
+    """Print the single JSON document on stdout, in the ``apm list -f json`` envelope."""
+    from ..version import get_version
+
+    doc = {
+        "schema_version": JSON_SCHEMA_VERSION,
+        "command": "outdated",
+        "apm_version": get_version(),
+        "ok": not any(row.status in _CONFLICT_STATUSES for row in rows),
+        "dependencies": [_row_json(row) for row in rows],
+    }
+    click.echo(json.dumps(doc, indent=2, sort_keys=True, ensure_ascii=True))
+
+
+def _report_nothing_to_check(logger, as_json: bool, message: str) -> None:
+    """End a run with no rows: an empty document in json mode, else a success line."""
+    if as_json:
+        _emit_json([])
+    else:
+        logger.success(message)
+
+
+def _exit_on_conflicts(rows, logger) -> None:
+    """Report marketplace origin conflicts on stderr and exit 1 when any exist."""
+    conflicts = [row for row in rows if row.status in _CONFLICT_STATUSES]
+    for row in conflicts:
+        logger.error(row.error or f"{row.package}: marketplace origin changed")
+    if conflicts:
+        sys.exit(1)
+
+
 def _declared_transports(project_root, scope, lockfile, logger):
     """The transports the manifests declare, which the lockfile does not pin (#5954)."""
     from ..core.scope import get_modules_dir
@@ -496,7 +553,16 @@ def _declared_transports(project_root, scope, lockfile, logger):
     default=4,
     help="Max concurrent remote checks (default: 4, 0 = sequential)",
 )
-def outdated(global_, verbose, parallel_checks):
+@click.option(
+    "--format",
+    "-f",
+    "fmt",
+    type=click.Choice(["text", "json"], case_sensitive=False),
+    default="text",
+    show_default=True,
+    help="Output format; json is one document with schema_version.",
+)
+def outdated(global_, verbose, parallel_checks, fmt):
     """Show outdated locked dependencies
 
     Compares each locked dependency against the remote to detect staleness.
@@ -508,12 +574,15 @@ def outdated(global_, verbose, parallel_checks):
         apm outdated --global    # Check user-scope deps
         apm outdated --verbose   # Show available tags
         apm outdated -j 8        # Use 8 parallel checks
+        apm outdated -f json     # Print one JSON document
     """
     from ..core.command_logger import CommandLogger
     from ..core.scope import InstallScope, get_apm_dir
     from ..deps.lockfile import LockFile, resolve_lockfile_path_for_read
 
-    logger = CommandLogger("outdated", verbose=verbose)
+    as_json = fmt.lower() == "json"
+    # In json mode stdout carries only the document, so verbose details stay off.
+    logger = CommandLogger("outdated", verbose=verbose and not as_json)
 
     # Resolve scope and lockfile path
     scope = InstallScope.USER if global_ else InstallScope.PROJECT
@@ -528,7 +597,7 @@ def outdated(global_, verbose, parallel_checks):
         sys.exit(1)
 
     if not lockfile.dependencies:
-        logger.success("No locked dependencies to check")
+        _report_nothing_to_check(logger, as_json, "No locked dependencies to check")
         return
 
     # Lazy-init downloader only when we have deps to check
@@ -579,7 +648,7 @@ def outdated(global_, verbose, parallel_checks):
         checkable.append(dep)
 
     if not checkable:
-        logger.success("No remote dependencies to check")
+        _report_nothing_to_check(logger, as_json, "No remote dependencies to check")
         return
 
     registry_ctx = None
@@ -620,10 +689,16 @@ def outdated(global_, verbose, parallel_checks):
             logger,
             registry_ctx,
             declared_transports=declared_transports,
+            show_progress=not as_json,
         )
 
     if not rows:
-        logger.success("No remote dependencies to check")
+        _report_nothing_to_check(logger, as_json, "No remote dependencies to check")
+        return
+
+    if as_json:
+        _emit_json(rows)
+        _exit_on_conflicts(rows, logger)
         return
 
     # Check if everything is up-to-date
@@ -750,11 +825,7 @@ def outdated(global_, verbose, parallel_checks):
             "'apm update' stays within that constraint. "
             f"{OUTSIDE_CONSTRAINT_RELEASE.sentence()}"
         )
-    conflicts = [row for row in rows if row.status in {"origin-conflict", "access-denied"}]
-    for row in conflicts:
-        logger.error(row.error or f"{row.package}: marketplace origin changed")
-    if conflicts:
-        sys.exit(1)
+    _exit_on_conflicts(rows, logger)
 
 
 def _check_deps_with_progress(
@@ -766,10 +837,18 @@ def _check_deps_with_progress(
     registry_ctx=None,
     *,
     declared_transports=None,
+    show_progress=True,
 ):
-    """Check all deps with Rich progress bar and optional parallelism."""
+    """Check all deps with Rich progress bar and optional parallelism.
+
+    With ``show_progress=False`` nothing is printed, so stdout stays free
+    for machine-readable output.
+    """
     rows = []
     total = len(checkable)
+    plain_args = (checkable, downloader, verbose, parallel_checks, registry_ctx)
+    if not show_progress:
+        return _check_deps_plain(*plain_args, declared_transports=declared_transports)
 
     try:
         from rich.progress import (
@@ -827,32 +906,35 @@ def _check_deps_with_progress(
     except Exception:
         # No Rich, or the progress renderer itself blew up -- degrade to plain
         # text rather than failing the whole command over a display concern.
-        rows = []
         logger.progress(f"Checking {total} dependencies...")
-        if parallel_checks > 0 and total > 1:
-            rows = _check_parallel_plain(
-                checkable,
-                downloader,
-                verbose,
-                parallel_checks,
-                registry_ctx,
-                declared_transports=declared_transports,
-            )
-        else:
-            for dep in checkable:
-                try:
-                    rows.append(
-                        _check_one_dep(
-                            dep,
-                            downloader,
-                            verbose,
-                            registry_ctx,
-                            declared_transports=declared_transports,
-                        )
-                    )
-                except Exception:
-                    rows.append(_unknown_row(dep))
+        rows = _check_deps_plain(*plain_args, declared_transports=declared_transports)
 
+    return rows
+
+
+def _check_deps_plain(
+    checkable, downloader, verbose, parallel_checks, registry_ctx, *, declared_transports=None
+):
+    """Check all deps without any progress display."""
+    if parallel_checks > 0 and len(checkable) > 1:
+        return _check_parallel_plain(
+            checkable,
+            downloader,
+            verbose,
+            parallel_checks,
+            registry_ctx,
+            declared_transports=declared_transports,
+        )
+    rows = []
+    for dep in checkable:
+        try:
+            rows.append(
+                _check_one_dep(
+                    dep, downloader, verbose, registry_ctx, declared_transports=declared_transports
+                )
+            )
+        except Exception:
+            rows.append(_unknown_row(dep))
     return rows
 
 

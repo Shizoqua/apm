@@ -644,5 +644,54 @@ class TestRenderedDockerLauncher(unittest.TestCase):
         )
 
 
+class TestDockerLauncherEnvFlags(unittest.TestCase):
+    """The ``env`` block reaches the docker CLI, not the container.
+
+    Docker passes a variable into the container only when ``run`` names it
+    with ``-e``, so each declared variable needs a flag before the image.
+    """
+
+    def _package(self, *runtime_arguments):
+        package = _docker_package(*runtime_arguments)
+        package["environment_variables"] = [
+            {"name": "API_KEY", "description": "API key", "required": True},
+            {"name": "LOG_LEVEL", "description": "Log level", "required": True},
+        ]
+        return package
+
+    def test_declared_env_vars_are_passed_to_the_container(self):
+        config = _config(self._package({"type": "positional", "value": "run"}))
+        self.assertEqual(
+            config.get("args"),
+            ["run", "-i", "--rm", "-e", "API_KEY", "-e", "LOG_LEVEL", IMAGE],
+        )
+        self.assertEqual(set(config.get("env", {})), {"API_KEY", "LOG_LEVEL"})
+
+    def test_env_flags_stay_ahead_of_the_container_arguments(self):
+        package = self._package({"type": "positional", "value": "run"})
+        package["package_arguments"] = [{"type": "positional", "value": "serve"}]
+        config = _config(package)
+        self.assertEqual(
+            config.get("args"),
+            ["run", "-i", "--rm", "-e", "API_KEY", "-e", "LOG_LEVEL", IMAGE, "serve"],
+        )
+
+    def test_a_variable_the_registry_already_passes_is_not_repeated(self):
+        config = _config(
+            self._package(
+                {"type": "positional", "value": "run"},
+                {"type": "named", "name": "-e", "value": "API_KEY"},
+            )
+        )
+        self.assertEqual(
+            config.get("args"),
+            ["run", "-i", "--rm", "-e", "API_KEY", "-e", "LOG_LEVEL", IMAGE],
+        )
+
+    def test_no_env_flags_without_declared_variables(self):
+        config = _config(_docker_package({"type": "positional", "value": "run"}))
+        self.assertEqual(config.get("args"), FALLBACK_ARGS)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -693,7 +693,7 @@ _ALL_ADAPTERS = (
 )
 
 # Adapters that inject environment variables as ``docker run -e`` flags.
-_ENV_FLAG_ADAPTERS = _ALL_ADAPTERS[:3]
+_ENV_FLAG_ADAPTERS = _ALL_ADAPTERS
 
 
 def _issue_3404_server(runtime_arguments: list, *, with_env: bool = False) -> dict:

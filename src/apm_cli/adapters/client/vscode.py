@@ -415,6 +415,7 @@ class VSCodeClientAdapter(MCPClientAdapter):
                         )
                         return {}, []
                     args = self._ensure_docker_image_arg(["run", "-i", "--rm"], package.get("name"))
+                args = self._docker_args_with_env_flags(args, env_config, package.get("name"))
 
                 server_config = {"type": "stdio", "command": "docker", "args": args}
 
@@ -829,6 +830,42 @@ class VSCodeClientAdapter(MCPClientAdapter):
             ):
                 extracted.append(argument["value_hint"])
         return extracted
+
+    @classmethod
+    def _docker_args_with_env_flags(
+        cls,
+        args: list[str],
+        env_config: dict,
+        image: str | None,
+    ) -> list[str]:
+        """Return *args* with ``-e NAME`` before the image for each env var.
+
+        The entry's ``env`` block sets the environment of the ``docker``
+        process only. Docker passes a variable into the container only when
+        ``run`` names it with ``-e``, so a server would start without it.
+        Names the registry arguments already pass are not repeated.
+        """
+        if not env_config:
+            return args
+        image_index = cls._docker_image_arg_index(args, image)
+        if image_index is None:
+            return args
+        passed = set()
+        options = args[:image_index]
+        for index, argument in enumerate(options):
+            if not isinstance(argument, str):
+                continue
+            if argument in ("-e", "--env") and index + 1 < len(options):
+                passed.add(str(options[index + 1]).split("=", 1)[0])
+            elif argument.startswith("--env="):
+                passed.add(argument[len("--env=") :].split("=", 1)[0])
+            elif argument.startswith("-e") and len(argument) > 2 and argument[1] == "e":
+                passed.add(argument[2:].split("=", 1)[0])
+        flags = []
+        for name in env_config:
+            if name not in passed:
+                flags.extend(["-e", name])
+        return [*options, *flags, *args[image_index:]]
 
     @classmethod
     def _docker_run_args(

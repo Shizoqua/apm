@@ -206,7 +206,7 @@ class _MCPLauncherArgumentGroup:
 
 def registry_field_is_required(field: dict[str, Any]) -> bool:
     """Return True unless registry metadata explicitly marks a field optional."""
-    return field.get("required", field.get("is_required", True)) is not False
+    return field.get("required", field.get("is_required", field.get("isRequired"))) is not False
 
 
 def _translate_env_placeholder(value):

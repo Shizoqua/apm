@@ -529,7 +529,8 @@ class MCPServerOperations:
                                 var_info = {
                                     "description": env_var.get("description", ""),
                                     "required": env_var.get(
-                                        "required", env_var.get("is_required", True)
+                                        "required",
+                                        env_var.get("is_required", env_var.get("isRequired", True)),
                                     ),
                                 }
                                 default_value = env_var.get("value", "")

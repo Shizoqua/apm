@@ -345,3 +345,59 @@ class TestAgentsMdInstructionDedup:
         assert "Use type hints" in body, (
             "target='all' must include instructions in AGENTS.md. Got:\n" + body
         )
+
+
+class TestCopilotPartialInstructionDedup:
+    """``apm compile -t copilot`` omits only the instructions already deployed."""
+
+    @pytest.fixture
+    def project(self, tmp_path, monkeypatch):
+        """Two instructions; only python.instructions.md is in .github/instructions/."""
+        (tmp_path / "apm.yml").write_text(
+            "name: proj\nversion: 1.0.0\ntargets: [copilot]\n", encoding="utf-8"
+        )
+        (tmp_path / "src" / "api").mkdir(parents=True)
+        (tmp_path / "src" / "api" / "handler.py").write_text("print(1)\n", encoding="utf-8")
+        python_rule = "---\napplyTo: '**/*.py'\n---\n\nPYTHON-RULE: use type hints.\n"
+        (tmp_path / ".apm" / "instructions").mkdir(parents=True)
+        (tmp_path / ".apm" / "instructions" / "python.instructions.md").write_text(
+            python_rule, encoding="utf-8"
+        )
+        (tmp_path / "src" / "api" / "api.instructions.md").write_text(
+            "---\napplyTo: 'src/api/**'\n---\n\nAPI-RULE: validate every request body.\n",
+            encoding="utf-8",
+        )
+        (tmp_path / ".github" / "instructions").mkdir(parents=True)
+        (tmp_path / ".github" / "instructions" / "python.instructions.md").write_text(
+            python_rule, encoding="utf-8"
+        )
+        monkeypatch.chdir(tmp_path)
+        return tmp_path
+
+    @staticmethod
+    def _agents_md_text(root) -> str:
+        return "".join(
+            path.read_text(encoding="utf-8")
+            for path in root.rglob("AGENTS.md")
+            if ".github" not in path.parts
+        )
+
+    def test_undeployed_instruction_is_written_to_agents_md(self, project):
+        result = CliRunner().invoke(cli, ["compile", "-t", "copilot"])
+
+        assert result.exit_code == 0, result.output
+        assert "API-RULE" in (project / "src" / "api" / "AGENTS.md").read_text(encoding="utf-8")
+        assert "PYTHON-RULE" not in self._agents_md_text(project)
+
+    def test_all_deployed_instructions_are_still_omitted(self, project):
+        (project / ".github" / "instructions" / "api.instructions.md").write_text(
+            "API-RULE: validate every request body.\n", encoding="utf-8"
+        )
+
+        result = CliRunner().invoke(cli, ["compile", "-t", "copilot"])
+
+        assert result.exit_code == 0, result.output
+        assert "Instructions already in .github/instructions/" in result.output
+        text = self._agents_md_text(project)
+        assert "API-RULE" not in text
+        assert "PYTHON-RULE" not in text

@@ -3469,6 +3469,46 @@ class TestGeminiHookIntegration:
         settings = json.loads((temp_project / ".gemini" / "settings.json").read_text())
         assert "BeforeAgent" in settings["hooks"]
 
+    @pytest.mark.parametrize(
+        ("source_event", "gemini_event"),
+        [
+            ("UserPromptSubmit", "BeforeAgent"),
+            ("userPromptSubmit", "BeforeAgent"),
+            ("userPromptSubmitted", "BeforeAgent"),
+            ("PreCompact", "PreCompress"),
+            ("preCompact", "PreCompress"),
+            ("sessionStart", "SessionStart"),
+            ("sessionEnd", "SessionEnd"),
+            ("PreToolUse", "BeforeTool"),
+            ("PostToolUse", "AfterTool"),
+            ("Stop", "SessionEnd"),
+        ],
+    )
+    def test_claude_and_copilot_events_map_to_gemini_names(
+        self, temp_project, source_event, gemini_event
+    ):
+        """Claude and Copilot event names are written under Gemini CLI event names."""
+        from apm_cli.integration.targets import KNOWN_TARGETS
+
+        pkg_dir = temp_project / "apm_modules" / "event-pkg"
+        hooks_dir = pkg_dir / "hooks"
+        hooks_dir.mkdir(parents=True, exist_ok=True)
+        (hooks_dir / "hooks.json").write_text(
+            json.dumps(
+                {
+                    "hooks": {
+                        source_event: [{"hooks": [{"type": "command", "command": "echo hi"}]}],
+                    }
+                }
+            )
+        )
+        pkg_info = _make_package_info(pkg_dir, "event-pkg")
+
+        HookIntegrator().integrate_hooks_for_target(KNOWN_TARGETS["gemini"], pkg_info, temp_project)
+
+        settings = json.loads((temp_project / ".gemini" / "settings.json").read_text())
+        assert list(settings["hooks"]) == [gemini_event]
+
     def test_flat_copilot_entries_become_nested_gemini(self, temp_project):
         """Flat Copilot hook entries (bash, timeoutSec) are transformed to Gemini format."""
         from apm_cli.integration.targets import KNOWN_TARGETS

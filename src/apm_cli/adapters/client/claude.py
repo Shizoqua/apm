@@ -250,6 +250,7 @@ class ClaudeClientAdapter(CopilotClientAdapter):
 
     def _format_server_config(self, server_info, env_overrides=None, runtime_vars=None):
         config = super()._format_server_config(server_info, env_overrides, runtime_vars)
+        config = self._apply_authored_env_overlay(config, server_info)
         if isinstance(config, dict) and "command" in config:
             config["command"] = self._rewrite_self_defined_skill_command(config["command"])
         if isinstance(config, dict) and self._supports_runtime_env_substitution:

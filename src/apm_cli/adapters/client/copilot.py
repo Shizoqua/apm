@@ -430,6 +430,25 @@ class CopilotClientAdapter(MCPClientAdapter):
         cls._unset_env_keys_by_server = {}
         cls._install_run_summary_emitted = False
 
+    def _apply_authored_env_overlay(self, config, server_info, reference_re=_ENV_VAR_RE):
+        """Replace emitted registry env values with the values authored in apm.yml.
+
+        Only keys already emitted participate, and only authored values are
+        used (never the shared collected overrides). *reference_re* matches the
+        target's native env reference so placeholder tracking stays accurate.
+        """
+        overlay = server_info.get("_apm_env_overlay")
+        env = config.get("env") if isinstance(config, dict) else None
+        if self._self_defined_stdio(server_info) or not overlay or not isinstance(env, dict):
+            return config
+        authored = {name: value for name, value in overlay.items() if name in env}
+        previous_keys = self._last_env_placeholder_keys - set(env)
+        env.update(self._resolve_explicit_environment_values(authored))
+        self._last_env_placeholder_keys = previous_keys | {
+            name for value in env.values() for name in reference_re.findall(value)
+        }
+        return config
+
     def _format_server_config(self, server_info, env_overrides=None, runtime_vars=None):
         """Format server information into Copilot CLI MCP configuration format.
 

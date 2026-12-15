@@ -83,21 +83,7 @@ class OpenCodeClientAdapter(CopilotClientAdapter):
     def _format_server_config(self, server_info, env_overrides=None, runtime_vars=None):
         """Preserve per-server authored registry env values after normal rendering."""
         config = super()._format_server_config(server_info, env_overrides, runtime_vars)
-        overlay = server_info.get("_apm_env_overlay")
-        env = config.get("env")
-        if self._self_defined_stdio(server_info) or not overlay or not isinstance(env, dict):
-            return config
-
-        # Only declared/emitted keys participate, as on the legacy registry path.
-        # Never recover authored values from the shared collected overrides.
-        authored = {name: value for name, value in overlay.items() if name in env}
-        previous_keys = self._last_env_placeholder_keys - set(env)
-        # Deliberately omit collected overrides: only authored values belong here.
-        env.update(self._resolve_explicit_environment_values(authored))
-        self._last_env_placeholder_keys = previous_keys | {
-            name for value in env.values() for name in _ENV_REF_RE.findall(value)
-        }
-        return config
+        return self._apply_authored_env_overlay(config, server_info, _ENV_REF_RE)
 
     @staticmethod
     def config_path_for(project_root: Path, user_scope: bool) -> Path:

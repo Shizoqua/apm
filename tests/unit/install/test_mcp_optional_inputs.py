@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from apm_cli.adapters.client.base import MCPClientAdapter
+from apm_cli.adapters.client.base import MCPClientAdapter, registry_field_is_required
 from apm_cli.adapters.client.copilot import CopilotClientAdapter
 from apm_cli.adapters.client.vscode import VSCodeClientAdapter
 from apm_cli.registry.operations import MCPServerOperations
@@ -90,6 +90,59 @@ def test_collect_environment_variables_does_not_prompt_optional_without_value(
         }
     }
     assert result == {"REQUIRED_TOKEN": "required-value"}
+
+
+@pytest.mark.parametrize(
+    ("field", "expected"),
+    [
+        ({"name": "LOG_LEVEL", "isRequired": False}, False),
+        ({"name": "API_TOKEN", "isRequired": True}, True),
+        ({"name": "LOG_LEVEL", "is_required": False}, False),
+        ({"name": "LOG_LEVEL", "required": False}, False),
+        ({"name": "API_TOKEN"}, True),
+    ],
+)
+def test_registry_field_is_required_reads_camel_case_is_required(
+    field: dict[str, Any], expected: bool
+) -> None:
+    """The v0.1 registry key ``isRequired`` marks a field optional like ``is_required``."""
+    assert registry_field_is_required(field) is expected
+
+
+def test_collect_environment_variables_skips_camel_case_optional_without_value(
+    monkeypatch,
+) -> None:
+    """Env vars marked ``"isRequired": false`` are not prompted when unset."""
+    monkeypatch.delenv("LOG_LEVEL", raising=False)
+    monkeypatch.delenv("API_TOKEN", raising=False)
+    operations = MCPServerOperations()
+    prompted: dict[str, dict[str, Any]] = {}
+
+    def fake_prompt(required_vars: dict[str, dict[str, Any]]) -> dict[str, str]:
+        prompted.update(required_vars)
+        return {"API_TOKEN": "token-value"}
+
+    monkeypatch.setattr(operations, "_prompt_for_environment_variables", fake_prompt)
+
+    result = operations.collect_environment_variables(
+        ["demo"],
+        {
+            "demo": {
+                "name": "demo",
+                "packages": [
+                    {
+                        "environment_variables": [
+                            {"name": "API_TOKEN", "isRequired": True},
+                            {"name": "LOG_LEVEL", "isRequired": False},
+                        ]
+                    }
+                ],
+            }
+        },
+    )
+
+    assert set(prompted) == {"API_TOKEN"}
+    assert result == {"API_TOKEN": "token-value"}
 
 
 def test_base_env_resolver_omits_optional_env_when_no_value_provided(monkeypatch) -> None:

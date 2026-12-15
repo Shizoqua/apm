@@ -254,6 +254,12 @@ _HOOK_EVENT_MAP: dict[str, dict[str, str]] = {
         "preToolUse": "BeforeTool",
         "PostToolUse": "AfterTool",
         "postToolUse": "AfterTool",
+        **dict.fromkeys(
+            ("UserPromptSubmit", "userPromptSubmit", "userPromptSubmitted"), "BeforeAgent"
+        ),
+        **dict.fromkeys(("PreCompact", "preCompact"), "PreCompress"),
+        "sessionStart": "SessionStart",
+        "sessionEnd": "SessionEnd",
         "Stop": "SessionEnd",
     },
     "kiro": {

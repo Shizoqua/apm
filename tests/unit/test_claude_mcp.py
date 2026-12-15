@@ -331,6 +331,45 @@ class TestClaudeProjectEnvPlaceholders(unittest.TestCase):
         self.assertEqual(json.loads(text)["mcpServers"]["npm-srv"]["env"]["API_KEY"], "${API_KEY}")
         self.assertNotIn("token-sentinel", text)
 
+    @staticmethod
+    def _registry_info_with_overlay(overlay):
+        return {
+            "name": "log-server",
+            "packages": [
+                {
+                    "registry_name": "npm",
+                    "name": "@example/log-server",
+                    "environment_variables": [
+                        {"name": "LOG_LEVEL", "required": True},
+                        {"name": "API_KEY", "required": True},
+                    ],
+                }
+            ],
+            "_apm_env_overlay": overlay,
+        }
+
+    def test_registry_env_overlay_keeps_authored_static_value(self):
+        info = self._registry_info_with_overlay({"LOG_LEVEL": "debug"})
+        with patch.dict(os.environ, {"API_KEY": "token-sentinel", "LOG_LEVEL": "env-sentinel"}):
+            text = self._configure_project(info)
+
+        self.assertEqual(
+            json.loads(text)["mcpServers"]["log-server"]["env"],
+            {"LOG_LEVEL": "debug", "API_KEY": "${API_KEY}"},
+        )
+        self.assertNotIn("token-sentinel", text)
+        self.assertNotIn("env-sentinel", text)
+
+    def test_registry_env_overlay_keeps_authored_reference_form(self):
+        adapter = ClaudeClientAdapter(project_root=self.root)
+        info = self._registry_info_with_overlay(
+            {"LOG_LEVEL": "${OTHER_LEVEL}", "API_KEY": "${env:OTHER_KEY}", "UNDECLARED": "x"}
+        )
+
+        config = adapter._format_server_config(info, env_overrides={"LOG_LEVEL": "debug"})
+
+        self.assertEqual(config["env"], {"LOG_LEVEL": "${OTHER_LEVEL}", "API_KEY": "${OTHER_KEY}"})
+
     def test_reinstall_over_baked_secret_reports_claude_diagnostics(self):
         self.mcp_path.write_text(
             json.dumps(

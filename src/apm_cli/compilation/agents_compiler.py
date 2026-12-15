@@ -5,10 +5,11 @@ full content assembly. This keeps repeated compiles byte-identical when source
 primitives & constitution are unchanged.
 """
 
+import copy
 import logging
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, NamedTuple  # noqa: UP035
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ..core import remediation as _advice
 from ..core.target_catalog import accepted_target_values, get_target_capability
@@ -86,33 +87,6 @@ _AGENTS_ROOT_GENERATED_MARKERS = (
 )
 # Compatibility alias for callers that imported the former module constant.
 _COPILOT_ROOT_GENERATED_MARKER = AGENTS_MD_GENERATED_MARKER
-
-
-def _detect_deployed_instructions(
-    rules_dir: Path,
-    base_dir: Path,
-    warn_fn: Callable[[str], None],
-    expected_filenames: set[str] | None = None,
-) -> bool:
-    """Return True when rules_dir contains at least one rule file safely inside base_dir.
-
-    Shared by the Claude, Copilot, and Antigravity compile paths: each passes
-    its own target-specific rules directory (.claude/rules/, .github/instructions/,
-    or .agents/rules/) so the detection logic stays in one place (R0801 guard).
-    """
-    if not rules_dir.is_dir():
-        return False
-    from ..utils.path_security import PathTraversalError, ensure_path_within
-
-    try:
-        ensure_path_within(rules_dir, base_dir)
-    except PathTraversalError:
-        warn_fn(f"{rules_dir} is a symlink outside the project root -- ignoring")
-        return False
-
-    if expected_filenames is not None:
-        return any((rules_dir / name).is_file() for name in expected_filenames)
-    return any(rules_dir.glob("*.md"))
 
 
 # Compiler families allowed inside a multi-target frozenset (built by
@@ -607,12 +581,29 @@ class AgentsCompiler:
 
                 expected_filenames = _build_expected_rule_filenames(target_key, primitives)
 
-                skip_instructions = _detect_deployed_instructions(
+                deployed = _get_deployed_instruction_filenames(
                     dep_dir,
                     self.base_dir,
                     lambda msg: self._log("warning", msg),
                     expected_filenames=expected_filenames,
                 )
+                # Omit only the instructions whose rule file is deployed.
+                remaining = [
+                    instruction
+                    for instruction in primitives.instructions
+                    if _instruction_rule_filename(target_key, instruction) not in deployed
+                ]
+                omitted = len(primitives.instructions) - len(remaining)
+                skip_instructions = bool(omitted) and not remaining
+                if omitted and remaining:
+                    primitives = copy.copy(primitives)
+                    primitives.instructions = remaining
+                    self._log(
+                        "progress",
+                        f"Omitting {omitted} instruction(s) already in {log_dep_dir}"
+                        " from AGENTS.md to avoid duplicate context",
+                        symbol="info",
+                    )
                 if skip_instructions:
                     self._log(
                         "progress",
